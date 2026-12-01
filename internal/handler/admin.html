@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>短链接管理</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: #f4f5f7; color: #222; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: #666; font-size: 14px; margin: 0 0 20px; }
+  .cards { display: flex; gap: 12px; margin-bottom: 20px; }
+  .card { flex: 1; background: #fff; border: 1px solid #e3e5e8; border-radius: 8px; padding: 16px; }
+  .card .label { color: #666; font-size: 13px; }
+  .card .num { font-size: 32px; font-weight: 700; margin-top: 4px; }
+  .panel { background: #fff; border: 1px solid #e3e5e8; border-radius: 8px; padding: 16px; margin-bottom: 20px; }
+  .panel h2 { font-size: 16px; margin: 0 0 12px; }
+  form { display: flex; gap: 8px; flex-wrap: wrap; }
+  input[type="url"], input[type="text"] { flex: 1 1 220px; padding: 9px 10px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; }
+  button { padding: 9px 16px; border: 0; border-radius: 6px; background: #1a73e8; color: #fff; font-size: 14px; cursor: pointer; }
+  button:hover { background: #1765cc; }
+  button.small { padding: 5px 10px; font-size: 13px; }
+  #formMsg { margin: 10px 0 0; font-size: 14px; min-height: 20px; }
+  #formMsg.ok { color: #137333; }
+  #formMsg.err { color: #c5221f; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #eee; vertical-align: top; }
+  th { color: #666; font-weight: 600; }
+  td.url { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  td.url a { color: #1a73e8; text-decoration: none; }
+  .muted { color: #888; }
+  canvas { width: 100%; height: 180px; display: block; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>短链接管理</h1>
+  <p class="sub">创建短链接，分享出去，再回来这里看点击数据。</p>
+
+  <div class="cards">
+    <div class="card"><div class="label">短链接总数</div><div class="num" id="totalLinks">–</div></div>
+    <div class="card"><div class="label">总点击数</div><div class="num" id="totalClicks">–</div></div>
+  </div>
+
+  <div class="panel">
+    <h2>最近 7 天点击</h2>
+    <canvas id="chart" width="860" height="180"></canvas>
+  </div>
+
+  <div class="panel">
+    <h2>新建短链接</h2>
+    <form id="createForm">
+      <input type="url" id="urlInput" placeholder="https://example.com/很长的地址" required>
+      <input type="text" id="codeInput" placeholder="自定义短码（可选）">
+      <button type="submit">生成短链接</button>
+    </form>
+    <p id="formMsg"></p>
+  </div>
+
+  <div class="panel">
+    <h2>全部短链接</h2>
+    <table>
+      <thead><tr><th>短码</th><th>原地址</th><th>点击</th><th>创建日期</th><th></th></tr></thead>
+      <tbody id="linkRows"><tr><td colspan="5" class="muted">加载中…</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, function (ch) {
+    return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch];
+  });
+}
+
+function copyText(text, btn) {
+  function done() { btn.textContent = "已复制"; setTimeout(function () { btn.textContent = "复制"; }, 1500); }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text, done); });
+  } else {
+    fallbackCopy(text, done);
+  }
+}
+function fallbackCopy(text, done) {
+  var ta = document.createElement("textarea");
+  ta.value = text;
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand("copy"); } catch (e) {}
+  document.body.removeChild(ta);
+  done();
+}
+
+function drawChart(daily) {
+  var cv = document.getElementById("chart");
+  var ctx = cv.getContext("2d");
+  var W = cv.width, H = cv.height, padL = 36, padB = 24, padT = 12;
+  ctx.clearRect(0, 0, W, H);
+  var max = 0;
+  daily.forEach(function (d) { if (d.clicks > max) max = d.clicks; });
+  if (max === 0) max = 1;
+  var bw = (W - padL - 12) / daily.length;
+  ctx.font = "12px sans-serif";
+  ctx.fillStyle = "#666";
+  ctx.textAlign = "right";
+  ctx.fillText(String(max), padL - 6, padT + 8);
+  ctx.fillText("0", padL - 6, H - padB);
+  ctx.strokeStyle = "#e3e5e8";
+  ctx.beginPath();
+  ctx.moveTo(padL, padT); ctx.lineTo(padL, H - padB);
+  ctx.moveTo(padL, H - padB); ctx.lineTo(W - 6, H - padB);
+  ctx.stroke();
+  daily.forEach(function (d, i) {
+    var h = (H - padB - padT) * d.clicks / max;
+    var x = padL + 6 + i * bw;
+    ctx.fillStyle = "#1a73e8";
+    ctx.fillRect(x, H - padB - h, Math.max(bw - 12, 4), h);
+    ctx.fillStyle = "#333";
+    ctx.textAlign = "center";
+    ctx.fillText(String(d.clicks), x + (bw - 12) / 2 + 2, H - padB - h - 4);
+    ctx.fillStyle = "#666";
+    ctx.fillText(d.date.slice(5), x + bw / 2, H - 8);
+  });
+}
+
+function renderLinks(links) {
+  var tb = document.getElementById("linkRows");
+  if (!links.length) {
+    tb.innerHTML = '<tr><td colspan="5" class="muted">还没有短链接，先在上面建一个吧。</td></tr>';
+    return;
+  }
+  tb.innerHTML = links.map(function (l) {
+    return "<tr><td><strong>" + esc(l.code) + "</strong></td>" +
+      '<td class="url"><a href="' + esc(l.url) + '" target="_blank" rel="noopener">' + esc(l.url) + "</a></td>" +
+      "<td>" + l.clicks + "</td>" +
+      "<td>" + esc(String(l.created_at).slice(0, 10)) + "</td>" +
+      '<td><button class="small" data-copy="' + esc(l.short_url) + '">复制</button></td></tr>';
+  }).join("");
+  tb.querySelectorAll("button[data-copy]").forEach(function (btn) {
+    btn.addEventListener("click", function () { copyText(btn.getAttribute("data-copy"), btn); });
+  });
+}
+
+function loadAll() {
+  fetch("/api/stats").then(function (r) { return r.json(); }).then(function (s) {
+    document.getElementById("totalLinks").textContent = s.total_links;
+    document.getElementById("totalClicks").textContent = s.total_clicks;
+  });
+  fetch("/api/stats/daily?days=7").then(function (r) { return r.json(); }).then(function (d) {
+    drawChart(d.daily || []);
+  });
+  fetch("/api/links").then(function (r) { return r.json(); }).then(function (d) {
+    renderLinks(d.links || []);
+  });
+}
+
+document.getElementById("createForm").addEventListener("submit", function (ev) {
+  ev.preventDefault();
+  var msg = document.getElementById("formMsg");
+  var body = { url: document.getElementById("urlInput").value.trim() };
+  var code = document.getElementById("codeInput").value.trim();
+  if (code) body.code = code;
+  fetch("/api/links", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  }).then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); })
+  .then(function (res) {
+    if (res.status === 201) {
+      msg.className = "ok";
+      msg.innerHTML = "已生成：<a href=\"" + esc(res.data.short_url) + '" target="_blank" rel="noopener">' + esc(res.data.short_url) + "</a>";
+      document.getElementById("urlInput").value = "";
+      document.getElementById("codeInput").value = "";
+      loadAll();
+    } else {
+      msg.className = "err";
+      msg.textContent = res.data.error || "生成失败";
+    }
+  }).catch(function () {
+    msg.className = "err";
+    msg.textContent = "请求失败，请检查服务是否在运行";
+  });
+});
+
+loadAll();
+</script>
+</body>
+</html>
